@@ -19,6 +19,7 @@ public class ServerConfig {
     private String botToken;
     private String channelId;
     private int uploadChunkSizeMb;
+    private int maxUploadSizeMb;
     private boolean prefetchEnabled;
     private boolean requireToken;
     private int sessionDurationSeconds;
@@ -55,6 +56,10 @@ public class ServerConfig {
         botToken = config.getString("botToken", "");
         channelId = config.getString("channelId", "");
         uploadChunkSizeMb = config.getInt("uploadChunkSizeMb", 20);
+        maxUploadSizeMb = config.getInt("maxUploadSizeMb", 8192);
+        if (maxUploadSizeMb <= 0) { // negative value would disable the limit
+            throw new InvalidConfigurationException("'maxUploadSizeMb' must be greater than 0, but was: " + maxUploadSizeMb);
+        }
         prefetchEnabled = config.getBoolean("prefetch", true);
         requireToken = getStrictBoolean(config, "requireToken", false);
         sessionDurationSeconds = config.getInt("sessionDurationSeconds", 43200);
@@ -119,6 +124,10 @@ public class ServerConfig {
                 "Server Boost Level 2: 50 MB",
                 "Server Boost Level 3: 100 MB",
                 "Default: 20"));
+
+        config.set("maxUploadSizeMb", 8192);
+        config.setComments("maxUploadSizeMb", Arrays.asList("", "Maximum size (in MB) of a single file uploaded via the web interface.",
+                "Default: 8192 (8 GB)"));
 
         config.set("prefetch", true);
         config.setComments("prefetch", Arrays.asList("", "Enable part prefetching for faster sequential streaming.", "Default: true"));
@@ -244,6 +253,21 @@ public class ServerConfig {
 
     public int getUploadChunkSizeMb() {
         return uploadChunkSizeMb;
+    }
+
+    public int getMaxUploadSizeMb() {
+        return maxUploadSizeMb;
+    }
+
+    public long getMaxUploadSizeBytes() {
+        return maxUploadSizeMb * 1024L * 1024L;
+    }
+
+    /**
+     * Max file size + 1 MB for other form fields and headers
+     */
+    public long getMaxUploadRequestSizeBytes() {
+        return getMaxUploadSizeBytes() + 1024L * 1024L;
     }
 
     public boolean isPrefetchEnabled() {

@@ -779,6 +779,12 @@ ui.fileInput.addEventListener('change', () => {
     const file = ui.fileInput.files[0];
     if (!file) return;
 
+    const maxBytes = uploadMethods.maxUploadSizeMb * 1024 * 1024;
+    if (file.size > maxBytes) {
+        alert(`File is too large (max ${formatSize(maxBytes)}).`);
+        return;
+    }
+
     ui.confirmFileName.textContent = file.name;
     ui.confirmDestPath.textContent = currentPath ? `/${currentPath}/` : '/';
     showUploadMethodOptions(uploadMethods);

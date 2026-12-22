@@ -115,8 +115,8 @@ public class ServerMain {
                             "org.eclipse.jetty.multipartConfig",
                             new MultipartConfigElement(
                                     uploadTempPath,
-                                    -1L, // maxFileSize //todo: do configu?
-                                    -1L, // maxRequestSize
+                                    config.getMaxUploadSizeBytes(),
+                                    config.getMaxUploadRequestSizeBytes(),
                                     64 * 1024 * 1024 // "buf"
                             )
                     );

@@ -12,15 +12,12 @@ import io.javalin.http.Context;
 import io.javalin.http.UploadedFile;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.Map;
 
 public class UploadController {
 
     private static final Gson GSON = new Gson();
-    private static final long MAX_FILE_SIZE_BYTES = 8L * 1024 * 1024 * 1024; // TODO: do configu?
 
     private final ServerConfig config;
     private final TokenManager tokenManager;
@@ -47,7 +44,8 @@ public class UploadController {
         ctx.contentType("application/json").result(GSON.toJson(
                 Map.of("hasWebhook", uploadManager.hasWebhook(),
                         "hasBot", uploadManager.hasBot(),
-                        "defaultChunkSizeMb", config.getUploadChunkSizeMb())
+                        "defaultChunkSizeMb", config.getUploadChunkSizeMb(),
+                        "maxUploadSizeMb", config.getMaxUploadSizeMb())
         ));
     }
 
@@ -97,8 +95,23 @@ public class UploadController {
             return;
         }
 
+        // Reject too large uploads before receiving the data
+        if (ctx.req().getContentLengthLong() > config.getMaxUploadRequestSizeBytes()) {
+            respondFileTooLarge(ctx);
+            return;
+        }
+
         // Validate upload type
-        String uploadType = ctx.formParam("uploadType");
+        String uploadType;
+        try {
+            uploadType = ctx.formParam("uploadType"); // first access to the form receives the whole request
+        } catch (Exception e) {
+            if (isLimitExceeded(e)) {
+                respondFileTooLarge(ctx);
+                return;
+            }
+            throw e;
+        }
         if (uploadType == null || (!uploadType.equalsIgnoreCase("WEBHOOK") && !uploadType.equalsIgnoreCase("BOT"))) {
             ctx.status(400).contentType("application/json")
                     .result(ApiUtil.jsonError("Invalid upload type. Use WEBHOOK or BOT."));
@@ -201,6 +214,21 @@ public class UploadController {
         }
 
         ctx.status(202).contentType("application/json").result(GSON.toJson(Map.of("started", true, "fileName", fileName)));
+    }
+
+    private void respondFileTooLarge(Context ctx) {
+        ctx.status(413).contentType("application/json").result(
+                ApiUtil.jsonError("File is too large (max " + FileHelper.formatFileSize(config.getMaxUploadSizeBytes()) + ")"));
+    }
+
+    private static boolean isLimitExceeded(Throwable e) {
+        // Jetty reports exceeded multipart limits as IllegalStateException wrapped in other exceptions.
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof IllegalStateException && t.getMessage() != null && t.getMessage().contains("exceeded")) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
