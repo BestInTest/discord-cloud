@@ -33,7 +33,8 @@ public class CliPrinter {
         System.out.println("       --help                  Show this help message");
         System.out.println();
         System.out.println("Notes:");
-        System.out.println("  - Tokens are stored as SHA-256 hashes. The raw value is shown only once.");
+        System.out.println("  - Newly generated tokens are displayed only once.");
+        System.out.println("  - Tokens are loaded at startup. Restart the server after generating or removing a token.");
         System.out.println("  - CLI flags take priority over config file values.");
         System.out.println();
         System.out.println("Examples:");

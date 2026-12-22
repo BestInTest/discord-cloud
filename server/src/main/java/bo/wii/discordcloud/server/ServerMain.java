@@ -170,6 +170,7 @@ public class ServerMain {
                 System.out.println("New token generated (save it - it will not be shown again):");
                 System.out.println(token);
                 System.out.println("Total tokens: " + tokenManager.getTokenCount());
+                System.out.println("NOTE: If the server is running, restart it to start accepting this token.");
                 System.exit(0);
             } catch (IOException e) {
                 System.err.println("Error generating token: " + e.getMessage());
@@ -183,6 +184,7 @@ public class ServerMain {
                 if (removed) {
                     System.out.println("Token removed successfully.");
                     System.out.println("Remaining tokens: " + tokenManager.getTokenCount());
+                    System.out.println("WARNING: If the server is running, restart it now. The removed token and its sessions stay valid until then.");
                 } else {
                     System.err.println("Error: Token not found.");
                     System.exit(1);
