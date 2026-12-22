@@ -133,8 +133,8 @@ public class UploadManager {
                 s.state = State.ERROR;
             }
 
-        } catch (Exception e) {
-            Logger.error(UploadManager.class, "Upload exception: " + e.getMessage());
+        } catch (Throwable e) { // any uncaught error would leave the state as UPLOADING forever
+            Logger.error(UploadManager.class, "Upload exception: " + e);
             tempFile.delete();
             s.error = e.getMessage();
             s.state = State.ERROR;

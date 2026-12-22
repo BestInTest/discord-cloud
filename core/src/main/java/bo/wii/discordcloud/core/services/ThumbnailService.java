@@ -156,7 +156,7 @@ public class ThumbnailService {
             } finally {
                 tempThumbnail.delete();
             }
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) { // thumbnail is optional, so lack of memory should not stop the upload
             Logger.info(ThumbnailService.class, "Error when generating thumbnail: " + e.getMessage());
             return null;
         }
