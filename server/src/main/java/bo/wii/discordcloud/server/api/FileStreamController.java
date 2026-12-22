@@ -50,7 +50,7 @@ public class FileStreamController {
         String rangeHeader = ctx.header("Range");
 
         // Reject path separators in the filename segment to prevent traversal via url params
-        if (filename.contains("/") || filename.contains("\\") || filename.contains("..")) {
+        if (filename.contains("/") || filename.contains("\\")) {
             ctx.status(400).result("Invalid filename");
             return;
         }

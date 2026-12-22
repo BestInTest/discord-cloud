@@ -56,6 +56,11 @@ public class DownloaderService implements AutoCloseable {
             throw new IllegalArgumentException("Invalid structure");
         }
 
+        // file names are used below to build paths
+        if (!structure.hasSafeFileNames()) {
+            throw new IllegalArgumentException("Unsafe file name in structure");
+        }
+
         if (!FileHelper.extractBadParts(structure.getParts()).isEmpty()) {
             throw new IllegalArgumentException("Found bad parts in structure");
         }
