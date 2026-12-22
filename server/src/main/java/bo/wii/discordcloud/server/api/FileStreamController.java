@@ -148,7 +148,7 @@ public class FileStreamController {
             return;
         }
 
-        DownloaderService downloader = new DownloaderService(structure, refresher, config.isPrefetchEnabled());
+        DownloaderService downloader = new DownloaderService(structure, refresher, config.isPrefetchEnabled(), true);
 
         MultiPartInputStream stream = new MultiPartInputStream(
                 downloader, structure,
