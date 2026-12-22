@@ -13,34 +13,22 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Semaphore;
 
 public class UploadManager {
 
-    private enum State {
-        IDLE,
-        UPLOADING,
-        DONE,
-        ERROR
-    }
+    private static final long FINISHED_UPLOAD_TTL_MS = 60 * 60 * 1000; // how long the status of a finished upload is kept
 
-    private static class Status {
-        volatile State state = State.IDLE;
-        volatile String fileName;
-        volatile int currentPart;
-        volatile int totalParts;
-        final List<String> logs = new CopyOnWriteArrayList<>();
-        volatile String error;
-    }
-
-    private volatile Status current = new Status();
-    private final AtomicBoolean busy = new AtomicBoolean(false);
+    private final Map<String, UploadStatus> uploads = new ConcurrentHashMap<>();
+    private final Semaphore slots; // one slot = one file being received, queued or sent to Discord
+    private long nextNumber = 0;
     private final ServerConfig config;
+
+    // Single thread, so queued files are sent to Discord one by one
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "upload-worker");
         t.setDaemon(true);
@@ -49,51 +37,69 @@ public class UploadManager {
 
     public UploadManager(ServerConfig config) {
         this.config = config;
+        this.slots = new Semaphore(config.getMaxQueuedUploads());
     }
 
     /**
-     * Start upload. Returns false if an upload is already in progress.
+     * Reserves a place in the queue. Must be called before receiving the file, so the number
+     * of files stored on disk is limited. If the file is not passed to {@link #enqueue},
+     * the slot must be released with {@link #releaseSlot()}.
      *
-     * @param tempFile the temporary file already saved to disk
+     * @return false if the queue is full
+     */
+    public boolean tryReserveSlot() {
+        return slots.tryAcquire();
+    }
+
+    public void releaseSlot() {
+        slots.release();
+    }
+
+    /**
+     * Adds a received file to the queue. The reserved slot is released when the upload is finished.
+     *
+     * @param id unique upload ID
+     * @param tempFile the temporary file, the only one in its directory (the whole directory is deleted after upload)
      * @param destPath relative path inside filesDirectory where .dscl should be saved
      * @param uploadType "WEBHOOK" or "BOT"
      * @param chunkSizeMb chunk size in MB (used only for BOT mode)
      */
-    public synchronized boolean startUpload(File tempFile, String destPath, String uploadType, int chunkSizeMb) {
-        if (!busy.compareAndSet(false, true)) {
-            return false;
-        }
+    public synchronized void enqueue(String id, File tempFile, String destPath, String uploadType, int chunkSizeMb) {
+        uploads.values().removeIf(u -> u.isExpired(FINISHED_UPLOAD_TTL_MS));
 
-        Status s = new Status();
-        s.state = State.UPLOADING;
-        s.fileName = tempFile.getName();
-        current = s;
-
-        executor.submit(() -> doUpload(tempFile, destPath, uploadType, chunkSizeMb, s));
-        return true;
+        UploadStatus status = new UploadStatus(id, nextNumber++, tempFile.getName());
+        uploads.put(id, status);
+        executor.execute(() -> {
+            try {
+                status.start();
+                doUpload(tempFile, destPath, uploadType, chunkSizeMb, status);
+            } finally {
+                FileHelper.deleteDirectory(tempFile.getParentFile());
+                slots.release();
+            }
+        });
     }
 
-    private void doUpload(File tempFile, String destPath, String uploadType, int chunkSizeMb, Status s) {
+    private void doUpload(File tempFile, String destPath, String uploadType, int chunkSizeMb, UploadStatus status) {
         try {
             UploadProgressCallback callback = new UploadProgressCallback() {
                 @Override
                 public void onLog(String msg) {
-                    s.logs.add(msg);
+                    status.log(msg);
                     Logger.info(UploadManager.class, msg);
                 }
                 @Override
                 public void onProgress(int cur, int total) {
-                    s.currentPart = cur;
-                    s.totalParts = total;
+                    status.setProgress(cur, total);
                 }
                 @Override
                 public void onError(String msg) {
-                    s.logs.add("ERROR: " + msg);
+                    status.log("ERROR: " + msg);
                     Logger.error(UploadManager.class, msg);
                 }
                 @Override
                 public void onComplete(String structFile) {
-                    //s.logs.add("Structure saved: " + structFile);
+                    //status.log("Structure saved: " + structFile);
                 }
             };
 
@@ -122,26 +128,21 @@ public class UploadManager {
             }
 
             if (success) {
-                moveStructureFile(tempFile.getName(), destPath, s);
-                tempFile.delete();
-                s.state = State.DONE;
-                s.logs.add("Upload completed successfully.");
+                moveStructureFile(tempFile.getName(), destPath, status);
+                status.log("Upload completed successfully.");
+                status.done();
                 Logger.info(UploadManager.class, "Upload done: " + tempFile.getName());
             } else {
-                tempFile.delete();
-                if (s.error == null) s.error = "Upload failed.";
-                s.state = State.ERROR;
+                status.fail("Upload failed.");
             }
 
         } catch (Throwable e) { // any uncaught error would leave the state as UPLOADING forever
             Logger.error(UploadManager.class, "Upload exception: " + e);
-            tempFile.delete();
-            s.error = e.getMessage();
-            s.state = State.ERROR;
+            status.fail(e.getMessage());
         }
     }
 
-    private void moveStructureFile(String originalFileName, String destPath, Status s) throws IOException {
+    private void moveStructureFile(String originalFileName, String destPath, UploadStatus status) throws IOException {
         File dsclSource = new File(originalFileName + FileHelper.STRUCTURE_EXTENSION);
 
         // Validate destPath is inside filesDirectory (prevent path traversal)
@@ -166,38 +167,21 @@ public class UploadManager {
         }
 
         Files.move(dsclSource.toPath(), dsclDest.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        s.logs.add("File .dscl saved in: " + dsclDest.getPath());
+        status.log("File .dscl saved in: " + dsclDest.getPath());
         Logger.info(UploadManager.class, "Moved .dscl to: " + dsclDest.getAbsolutePath());
     }
 
-    public UploadStatusDto getStatusDto() {
-        Status s = current;
-        UploadStatusDto dto = new UploadStatusDto();
-        dto.state = s.state.name().toLowerCase();
-        dto.fileName = s.fileName;
-        dto.currentPart = s.currentPart;
-        dto.totalParts = s.totalParts;
-        dto.logs = new ArrayList<>(s.logs);
-        dto.error = s.error;
-        return dto;
-    }
-
     /**
-     * Reset to IDLE state. Only possible when state is DONE or ERROR.
-     * @return true if reset was successful
+     * @return status of the upload, or null if there is no upload with this ID
      */
-    public synchronized boolean reset() {
-        Status s = current;
-        if (s.state == State.DONE || s.state == State.ERROR) {
-            current = new Status();
-            busy.set(false);
-            return true;
+    public UploadStatusDto getStatusDto(String id) {
+        UploadStatus status = id != null ? uploads.get(id) : null;
+        if (status == null) {
+            return null;
         }
-        return false;
-    }
 
-    public boolean isBusy() {
-        return busy.get();
+        long uploadsAhead = uploads.values().stream().filter(u -> !u.isFinished() && u.isBefore(status)).count();
+        return status.toDto((int) uploadsAhead);
     }
 
     public boolean hasWebhook() {

@@ -169,14 +169,13 @@ const Api = {
         });
     },
 
-    async uploadStatus() {
-        const res = await fetch('/api/upload/status', { credentials: 'same-origin' });
-        if (!res.ok) throw new Error('Status error');
+    async uploadStatus(id) {
+        const res = await fetch(`/api/upload/status?id=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+        if (res.status === 404)
+            return { state: 'error', error: 'Upload not found. The server may have been restarted.' };
+        if (!res.ok)
+            throw new Error('Status error');
         return res.json();
-    },
-
-    async uploadReset() {
-        await fetch('/api/upload/reset', { method: 'POST', credentials: 'same-origin' });
     },
 
     async createFolder(path, name) {
@@ -589,6 +588,17 @@ folderModal.confirmBtn.addEventListener('click', async () => {
 let uploadMethods = { hasWebhook: false, hasBot: false };
 let uploadPollTimer = null;
 let lastLogCount = 0;
+let uploadActive = false; // file is being sent to the server, queued or sent to Discord
+
+// ID of the upload started in this tab, kept after page refresh
+function setUploadId(id) {
+    if (id) sessionStorage.setItem('uploadId', id);
+    else sessionStorage.removeItem('uploadId');
+}
+
+function getUploadId() {
+    return sessionStorage.getItem('uploadId');
+}
 
 async function loadUploadMethods() {
     try {
@@ -713,6 +723,7 @@ function updateProgressBar(current, total) {
 
 function startPoll() {
     stopPoll();
+    uploadActive = true;
     uploadPollTimer = setInterval(pollUploadStatus, 1000);
 }
 
@@ -723,23 +734,38 @@ function stopPoll() {
     }
 }
 
+function finishUpload() {
+    stopPoll();
+    setUploadId(null);
+    uploadActive = false;
+}
+
 async function pollUploadStatus() {
     let status;
     try {
-        status = await Api.uploadStatus();
+        status = await Api.uploadStatus(getUploadId());
     } catch (_) {
         return;
     }
+    if (!uploadPollTimer)
+        return; // finished while waiting for this response
 
     appendLogs(status.logs);
 
-    if (status.state === 'uploading') {
+    if (status.state === 'queued') {
+        ui.progressTitle.textContent = 'Waiting in queue...';
+        ui.progressText.textContent = `Files ahead: ${status.uploadsAhead}`;
+
+    } else if (status.state === 'uploading') {
+        ui.progressTitle.textContent = 'Uploading to Discord...';
         if (status.totalParts > 0) {
             updateProgressBar(status.currentPart, status.totalParts);
+        } else {
+            ui.progressText.textContent = 'Starting...';
         }
 
     } else if (status.state === 'done') {
-        stopPoll();
+        finishUpload();
         updateProgressBar(status.totalParts || 1, status.totalParts || 1);
         ui.progressText.textContent = 'Completed successfully!';
         ui.progressTitle.textContent = 'Done';
@@ -747,7 +773,7 @@ async function pollUploadStatus() {
         ui.progressCloseBtn.disabled = false;
 
     } else if (status.state === 'error') {
-        stopPoll();
+        finishUpload();
         ui.progressTitle.textContent = 'Error';
         ui.progressText.textContent = status.error || 'Unknown error';
         ui.progressBarFill.classList.add('progress-error');
@@ -756,20 +782,6 @@ async function pollUploadStatus() {
 }
 
 ui.uploadBtn.addEventListener('click', async () => {
-    // Check if upload already running
-    try {
-        const status = await Api.uploadStatus();
-        if (status.state === 'uploading') {  // Already uploading to Discord
-            switchToDiscordUploadPhase(status.fileName || '');
-            ui.uploadOverlay.classList.remove('hidden');
-            startPoll();
-            return;
-        }
-        if (status.state === 'done' || status.state === 'error') {
-            await Api.uploadReset().catch(() => {});
-        }
-    } catch (_) {}
-
     await loadUploadMethods();
     ui.fileInput.value = '';
     ui.fileInput.click();
@@ -797,8 +809,6 @@ ui.confirmCancelBtn.addEventListener('click', () => {
 });
 
 ui.progressCloseBtn.addEventListener('click', async () => {
-    stopPoll();
-    await Api.uploadReset().catch(() => {});
     hideUploadModal();
     navigate(currentPath); // refresh file list
 });
@@ -823,6 +833,7 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
         chunkSizeMb = raw;
     }
 
+    uploadActive = true;
     showServerUploadPhase(file.name);
 
     // upload speed
@@ -848,10 +859,12 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
     };
 
     try {
-        await Api.startUpload(file, currentPath, method, chunkSizeMb, onProgress);
+        const upload = await Api.startUpload(file, currentPath, method, chunkSizeMb, onProgress);
+        setUploadId(upload.id);
         switchToDiscordUploadPhase(file.name);
         startPoll();
     } catch (err) {
+        uploadActive = false;
         ui.progressTitle.textContent = 'Error';
         ui.progressText.textContent = err.message;
         ui.progressBarFill.classList.add('progress-error');
@@ -860,16 +873,11 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
 });
 
 // Close modal on overlay click (only when not uploading)
-ui.uploadOverlay.addEventListener('click', async e => {
-    if (e.target !== ui.uploadOverlay) return;
-    const status = await Api.uploadStatus().catch(() => ({ state: 'idle' }));
-    if (status.state !== 'uploading') {
-        if (status.state === 'done' || status.state === 'error') {
-            await Api.uploadReset().catch(() => {});
-            navigate(currentPath);
-        }
-        hideUploadModal();
-    }
+ui.uploadOverlay.addEventListener('click', e => {
+    if (e.target !== ui.uploadOverlay || uploadActive) return;
+    const finished = !ui.progressPanel.classList.contains('hidden');
+    hideUploadModal();
+    if (finished) navigate(currentPath); // refresh file list
 });
 
 
@@ -879,14 +887,14 @@ async function boot() {
     const initialPath = decodeHashPath(window.location.hash);
 
     // If upload was in progress before page refresh, reconnect to it
-    try {
-        const status = await Api.uploadStatus();
-        if (status.state === 'uploading') {
+    if (getUploadId()) {
+        try {
+            const status = await Api.uploadStatus(getUploadId());
             switchToDiscordUploadPhase(status.fileName || '');
             ui.uploadOverlay.classList.remove('hidden');
             startPoll();
-        }
-    } catch (_) {}
+        } catch (_) {}
+    }
 
     try {
         const entries = await Api.listFiles(initialPath);

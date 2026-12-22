@@ -1,6 +1,7 @@
 package bo.wii.discordcloud.server;
 
 import bo.wii.discordcloud.core.Logger;
+import bo.wii.discordcloud.core.utils.FileHelper;
 import bo.wii.discordcloud.server.api.RouterSetup;
 import bo.wii.discordcloud.server.auth.LoginRateLimiter;
 import bo.wii.discordcloud.server.auth.SessionManager;
@@ -96,6 +97,7 @@ public class ServerMain {
         final String finalHost = host;
         final int finalPort = port;
         final String uploadTempPath = new File(config.getCacheDirectory(), "upload-temp").getAbsolutePath();
+        FileHelper.deleteDirectory(new File(uploadTempPath)); // remove files left after previous run
         new File(uploadTempPath).mkdirs();
         UploadManager uploadManager = new UploadManager(config);
 
@@ -117,7 +119,7 @@ public class ServerMain {
                                     uploadTempPath,
                                     config.getMaxUploadSizeBytes(),
                                     config.getMaxUploadRequestSizeBytes(),
-                                    64 * 1024 * 1024 // "buf"
+                                    1024 * 1024 // 1 MB buf
                             )
                     );
                 }

@@ -54,7 +54,6 @@ public class RouterSetup {
         routes.get("/file/{filename}", fileStreamController::handleFileStream);
         routes.get("/api/upload/methods", uploadController::handleMethods);
         routes.get("/api/upload/status", uploadController::handleStatus);
-        routes.post("/api/upload/reset", uploadController::handleReset);
         routes.post("/api/upload", uploadController::handleUpload);
         routes.post("/api/folder/create", folderController::handleCreate);
         routes.post("/api/folder/rename", folderController::handleRename);

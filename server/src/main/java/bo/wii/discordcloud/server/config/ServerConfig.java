@@ -20,6 +20,7 @@ public class ServerConfig {
     private String channelId;
     private int uploadChunkSizeMb;
     private int maxUploadSizeMb;
+    private int maxQueuedUploads;
     private boolean prefetchEnabled;
     private boolean requireToken;
     private int sessionDurationSeconds;
@@ -56,10 +57,8 @@ public class ServerConfig {
         botToken = config.getString("botToken", "");
         channelId = config.getString("channelId", "");
         uploadChunkSizeMb = config.getInt("uploadChunkSizeMb", 20);
-        maxUploadSizeMb = config.getInt("maxUploadSizeMb", 8192);
-        if (maxUploadSizeMb <= 0) { // negative value would disable the limit
-            throw new InvalidConfigurationException("'maxUploadSizeMb' must be greater than 0, but was: " + maxUploadSizeMb);
-        }
+        maxUploadSizeMb = getPositiveInt(config, "maxUploadSizeMb", 8192);
+        maxQueuedUploads = getPositiveInt(config, "maxQueuedUploads", 10);
         prefetchEnabled = config.getBoolean("prefetch", true);
         requireToken = getStrictBoolean(config, "requireToken", false);
         sessionDurationSeconds = config.getInt("sessionDurationSeconds", 43200);
@@ -87,6 +86,14 @@ public class ServerConfig {
             return (Boolean) value;
         }
         throw new InvalidConfigurationException("'" + key + "' must be true or false (without quotes), but was: \"" + value + "\"");
+    }
+
+    private static int getPositiveInt(YamlConfiguration config, String key, int def) throws InvalidConfigurationException {
+        int value = config.getInt(key, def);
+        if (value <= 0) {
+            throw new InvalidConfigurationException("'" + key + "' must be greater than 0, but was: " + value);
+        }
+        return value;
     }
 
     private void createDefaultConfig(File f) {
@@ -128,6 +135,12 @@ public class ServerConfig {
         config.set("maxUploadSizeMb", 8192);
         config.setComments("maxUploadSizeMb", Arrays.asList("", "Maximum size (in MB) of a single file uploaded via the web interface.",
                 "Default: 8192 (8 GB)"));
+
+        config.set("maxQueuedUploads", 10);
+        config.setComments("maxQueuedUploads", Arrays.asList("", "Maximum number of files that can be uploaded to the server and wait for sending to Discord at the same time.",
+                "Files are sent to Discord one by one. New uploads are rejected when the queue is full.",
+                "Queued files are stored in 'cacheDirectory' and can take up to maxQueuedUploads * maxUploadSizeMb of disk space.",
+                "Default: 10"));
 
         config.set("prefetch", true);
         config.setComments("prefetch", Arrays.asList("", "Enable part prefetching for faster sequential streaming.", "Default: true"));
@@ -253,6 +266,10 @@ public class ServerConfig {
 
     public int getUploadChunkSizeMb() {
         return uploadChunkSizeMb;
+    }
+
+    public int getMaxQueuedUploads() {
+        return maxQueuedUploads;
     }
 
     public int getMaxUploadSizeMb() {
