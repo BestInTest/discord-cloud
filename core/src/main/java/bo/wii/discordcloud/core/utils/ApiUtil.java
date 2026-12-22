@@ -70,6 +70,15 @@ public class ApiUtil {
     }
 
     /**
+     * Checks that the given value is a Discord ID (digits only).
+     * IDs read from structure files are untrusted, and values like ".." or "123?x="
+     * would send the request to a different API endpoint.
+     */
+    public static boolean isValidId(String id) {
+        return id != null && id.matches("\\d+");
+    }
+
+    /**
      * Validates that the provided webhook URL belongs to the same channel
      * as the file structure. Returns an error message if validation fails, null if OK.
      */
