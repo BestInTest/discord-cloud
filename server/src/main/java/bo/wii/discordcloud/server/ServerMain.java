@@ -13,6 +13,7 @@ import bo.wii.discordcloud.server.config.ServerConfig;
 import bo.wii.discordcloud.server.upload.UploadManager;
 import io.javalin.Javalin;
 import jakarta.servlet.MultipartConfigElement;
+import org.bspfsystems.yamlconfiguration.configuration.InvalidConfigurationException;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.server.*;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
@@ -32,7 +33,7 @@ public class ServerMain {
             handleTokenCommands(parsed);
         }
 
-        ServerConfig config = new ServerConfig(CONFIG_FILE);
+        ServerConfig config = loadConfigOrExit();
 
         // Console arguments override config file values
         if (parsed.hostOverride != null) {
@@ -147,8 +148,20 @@ public class ServerMain {
         return connector;
     }
 
+    private static ServerConfig loadConfigOrExit() {
+        try {
+            return new ServerConfig(CONFIG_FILE);
+        } catch (IOException | InvalidConfigurationException e) {
+            // Message of some IOExceptions is just the file name, so include the exception type
+            String reason = e instanceof IOException ? e.toString() : e.getMessage();
+            Logger.error(ServerMain.class, "Failed to load " + CONFIG_FILE + ": " + reason);
+            System.exit(1);
+            return null;
+        }
+    }
+
     private static void handleTokenCommands(ParsedArgs parsed) {
-        ServerConfig config = new ServerConfig(CONFIG_FILE);
+        ServerConfig config = loadConfigOrExit();
         TokenManager tokenManager = new TokenManager(config.getTokenFile());
 
         if (parsed.generateToken) {

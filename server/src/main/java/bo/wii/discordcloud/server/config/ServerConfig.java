@@ -32,7 +32,7 @@ public class ServerConfig {
     private int chunkCacheMaxSizeMb;
     private int chunkCacheTtlMinutes;
 
-    public ServerConfig(String configFile) {
+    public ServerConfig(String configFile) throws IOException, InvalidConfigurationException {
         File file = new File(configFile);
         if (!file.exists()) {
             createDefaultConfig(file);
@@ -41,17 +41,13 @@ public class ServerConfig {
         createRequiredDirectories();
     }
 
-    private void loadConfig(File f) {
+    private void loadConfig(File f) throws IOException, InvalidConfigurationException {
         YamlConfiguration config = new YamlConfiguration();
-        try {
-            config.load(f);
-        } catch (IOException | InvalidConfigurationException e) {
-            System.err.println("[ServerConfig] Failed to load config: " + e.getMessage());
-        }
+        config.load(f);
 
         host = config.getString("host", "0.0.0.0");
         port = config.getInt("port", 26025);
-        ssl = config.getBoolean("ssl", false);
+        ssl = getStrictBoolean(config, "ssl", false);
         keystoreFilePath = config.getString("keystoreFilePath", "path/to/keystore.p12");
         keystorePassword = config.getString("keystorePassword", "your_keystore_password");
         keystoreAlias = config.getString("alias", "cert");
@@ -60,7 +56,7 @@ public class ServerConfig {
         channelId = config.getString("channelId", "");
         uploadChunkSizeMb = config.getInt("uploadChunkSizeMb", 20);
         prefetchEnabled = config.getBoolean("prefetch", true);
-        requireToken = config.getBoolean("requireToken", false);
+        requireToken = getStrictBoolean(config, "requireToken", false);
         sessionDurationSeconds = config.getInt("sessionDurationSeconds", 43200);
         tokenFile = config.getString("tokenFile", "access-tokens.json");
         filesDirectory = config.getString("filesDirectory", "files");
@@ -71,6 +67,21 @@ public class ServerConfig {
         chunkCacheEnabled = config.getBoolean("chunkCache.enabled", false);
         chunkCacheMaxSizeMb = config.getInt("chunkCache.maxSizeMb", 256);
         chunkCacheTtlMinutes = config.getInt("chunkCache.ttlMinutes", 30);
+    }
+
+    /**
+     * Unlike {@link YamlConfiguration#getBoolean(String, boolean)}, does not silently return
+     * the default when the value has a wrong type (for example "true" in quotes is a string).
+     */
+    private static boolean getStrictBoolean(YamlConfiguration config, String key, boolean def) throws InvalidConfigurationException {
+        Object value = config.get(key);
+        if (value == null) {
+            return def;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        throw new InvalidConfigurationException("'" + key + "' must be true or false (without quotes), but was: \"" + value + "\"");
     }
 
     private void createDefaultConfig(File f) {
