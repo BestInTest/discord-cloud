@@ -156,25 +156,13 @@ public class UploadController {
         uploadTempDir.mkdirs();
         File tempFile = new File(uploadTempDir, fileName);
 
-        try (InputStream is = uploadedFile.content();
-             FileOutputStream fos = new FileOutputStream(tempFile)) {
-            byte[] buffer = new byte[64 * 1024]; // 64 KB
-            int read;
-            long total = 0;
-            while ((read = is.read(buffer)) != -1) {
-                fos.write(buffer, 0, read);
-                total += read;
-                if (total > MAX_FILE_SIZE_BYTES) {
-                    fos.close();
-                    tempFile.delete();
-                    ctx.status(413).contentType("application/json").result(ApiUtil.jsonError("File is too large (max " + FileHelper.formatFileSize(MAX_FILE_SIZE_BYTES) + ")"));
-                    return;
-                }
-            }
+        try {
+            // Moves the file already saved by Jetty instead of copying it, so it does not take up disk space twice
+            ctx.req().getPart("file").write(tempFile.getAbsolutePath());
         } catch (Exception e) {
             Logger.error(UploadController.class, "Failed to save temp file: " + e.getMessage());
             tempFile.delete();
-            ctx.status(500).contentType("application/json").result(ApiUtil.jsonError("Failed to save temp file: " + e.getMessage()));
+            ctx.status(500).contentType("application/json").result(ApiUtil.jsonError("Failed to save temp file"));
             return;
         }
 
