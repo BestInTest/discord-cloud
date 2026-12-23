@@ -5,7 +5,6 @@ import bo.wii.discordcloud.core.Logger;
 import bo.wii.discordcloud.core.structure.enums.UploadType;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import bo.wii.discordcloud.core.DiscordCloudCore;
 import bo.wii.discordcloud.core.structure.ChunkFileInfo;
 import bo.wii.discordcloud.core.structure.FileStruct;
 
@@ -35,7 +34,7 @@ public class FileHelper {
     // First chunk should have partNumber = 0
     public static File getFilePart(String filePath, int partNumber, long chunkSize) throws IOException {
 
-        long maxParts = calculateMaxPartCount(filePath, DiscordCloudCore.CHUNK_FILE_SIZE);
+        long maxParts = calculateMaxPartCount(filePath, chunkSize);
         if (partNumber < 0 || partNumber >= maxParts) {
             throw new IndexOutOfBoundsException("Provided part number (" + partNumber + ") is out of file range (0-" + (maxParts-1) + ")");
         }
@@ -186,8 +185,9 @@ public class FileHelper {
      * @param file the file to load the structure from (with or without extension)
      * @return the loaded structure, or {@code null} if the file does not exist or
      *     contains invalid data
-     * @throws IOException if an I/O error occurs while reading the file, or if
-     *     the file structure version is not supported
+     * @throws IOException if an I/O error occurs while reading the file, if
+     *     the file structure version is not supported, or if the structure
+     *     contains unsafe file names
      */
     public static FileStruct loadStructureFile(File file) throws IOException {
         Logger.debug(FileHelper.class, "loading file " + file.getAbsolutePath());
@@ -205,6 +205,10 @@ public class FileHelper {
                     throw new IOException("Unsupported file structure version: " + dscFile.getFileVersion()
                             + ". Maximum supported version is " + FileStruct.CURRENT_VERSION
                             + ". Please update the application.");
+                }
+                if (!dscFile.hasSafeFileNames()) {
+                    throw new IOException("Structure file contains an unsafe file name (possible path traversal): "
+                            + structureFile.getName());
                 }
                 return dscFile;
             }
@@ -246,6 +250,27 @@ public class FileHelper {
 
         // Not found. Return .dscl so the caller gets FileNotFoundException -> null
         return dsclFile;
+    }
+
+    /**
+     * Checks that the given name is a plain file name, so appending it to a directory
+     * path cannot point outside that directory.
+     * Names read from structure files are untrusted because these files can be shared between users.
+     */
+    public static boolean isSafeFileName(String name) {
+        return isSafeFileName(name, File.separatorChar == '\\');
+    }
+
+    private static boolean isSafeFileName(String name, boolean windows) {
+        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/")) {
+            return false;
+        }
+        if (windows) {
+            // These are valid in Linux file names, but on Windows '\' is a separator, ':' selects a drive
+            // or an alternate data stream, and names made only of dots and spaces can resolve to a parent directory
+            return !name.contains("\\") && !name.contains(":") && !name.matches("[. ]+");
+        }
+        return true;
     }
 
     public static ChunkFileInfo getBadPart(String partFileName, LinkedHashSet<ChunkFileInfo> partsList) {

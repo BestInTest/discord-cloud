@@ -30,8 +30,12 @@ public class BotTokenLinkRefresher implements LinkRefresher {
     /**
      * Constructor with optional channelId. If channelId is provided, it will be used to refresh links.
      * If not, it will be required as a parameter in the refreshLinks().
+     * @throws IllegalArgumentException if the provided channelId is not a valid Discord ID
      */
     public BotTokenLinkRefresher(String botToken, String channelId) {
+        if (channelId != null && !channelId.isEmpty() && !ApiUtil.isValidId(channelId)) {
+            throw new IllegalArgumentException("Invalid channel ID");
+        }
         this.botToken = botToken;
         this.channelId = channelId;
         this.client = new OkHttpClient();
@@ -47,8 +51,8 @@ public class BotTokenLinkRefresher implements LinkRefresher {
     public DiscordResponse refreshLinks(long messageId, String channelId) {
         // Use channelId from constructor, parameter as fallback
         String effectiveChannelId = (this.channelId != null && !this.channelId.isEmpty()) ? this.channelId : channelId;
-        if (effectiveChannelId == null || effectiveChannelId.isEmpty()) {
-            Logger.error(this.getClass(), "Channel ID is required for bot token refresh");
+        if (!ApiUtil.isValidId(effectiveChannelId)) {
+            Logger.error(this.getClass(), "Valid channel ID is required for bot token refresh");
             return null;
         }
 

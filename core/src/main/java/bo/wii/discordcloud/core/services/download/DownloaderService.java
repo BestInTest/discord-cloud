@@ -10,6 +10,7 @@ import bo.wii.discordcloud.core.structure.ChunkFileInfo;
 import bo.wii.discordcloud.core.structure.FileStruct;
 import bo.wii.discordcloud.core.structure.DiscordResponse;
 import bo.wii.discordcloud.core.structure.attachment.DiscordAttachment;
+import bo.wii.discordcloud.core.utils.ApiUtil;
 import bo.wii.discordcloud.core.utils.FileHelper;
 
 import java.io.File;
@@ -34,6 +35,7 @@ public class DownloaderService implements AutoCloseable {
     private final int THREAD_POOL_SIZE = 2; // number of threads for prefetching
 
     private final boolean prefetchEnabled;
+    private final boolean sharedDirectory;
     private final ConcurrentHashMap<Integer, DiscordAttachment> prefetchedAttachments = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Future<?>> prefetchTasks = new ConcurrentHashMap<>();
     private final ExecutorService prefetchExecutor;
@@ -46,8 +48,17 @@ public class DownloaderService implements AutoCloseable {
     }
 
     public DownloaderService(FileStruct structure, LinkRefresher linkRefresher, boolean enablePrefetch) {
+        this(structure, linkRefresher, enablePrefetch, false);
+    }
+
+    /**
+     * @param sharedDirectory true if parts of many different files are downloaded to the same directory (server cache).
+     *                        Parts are then saved under names based on message ID, because part names are not unique.
+     */
+    public DownloaderService(FileStruct structure, LinkRefresher linkRefresher, boolean enablePrefetch, boolean sharedDirectory) {
         this.linkRefresher = linkRefresher;
         this.prefetchEnabled = enablePrefetch;
+        this.sharedDirectory = sharedDirectory;
 
         // Initialize executor only when prefetch is enabled
         this.prefetchExecutor = enablePrefetch ? Executors.newFixedThreadPool(THREAD_POOL_SIZE) : null;
@@ -56,8 +67,18 @@ public class DownloaderService implements AutoCloseable {
             throw new IllegalArgumentException("Invalid structure");
         }
 
+        // file names are used below to build paths
+        if (!structure.hasSafeFileNames()) {
+            throw new IllegalArgumentException("Unsafe file name in structure");
+        }
+
         if (!FileHelper.extractBadParts(structure.getParts()).isEmpty()) {
             throw new IllegalArgumentException("Found bad parts in structure");
+        }
+
+        // message IDs are used in getLocalFileName() to build paths
+        if (sharedDirectory && !structure.getParts().stream().allMatch(part -> ApiUtil.isValidId(part.getMessageId()))) {
+            throw new IllegalArgumentException("Invalid message ID in structure");
         }
 
         loadedParts = new LinkedList<>(structure.getParts());
@@ -68,6 +89,14 @@ public class DownloaderService implements AutoCloseable {
         } else {
             Logger.debug(DownloaderService.class, "Prefetch is disabled");
         }
+    }
+
+    /**
+     * Returns the name under which the part is saved on disk.
+     * Message (should) contain only one part, so message ID should be enough to identify the content.
+     */
+    private String getLocalFileName(ChunkFileInfo part) {
+        return sharedDirectory ? part.getMessageId() + ".chunk" : part.getName();
     }
 
     /**
@@ -100,7 +129,7 @@ public class DownloaderService implements AutoCloseable {
         // If file is on disk, there is no need to refresh the link
         if (downloadPath != null) {
             ChunkFileInfo fileInfo = loadedParts.get(partNumber);
-            File existing = new File(downloadPath + fileInfo.getName());
+            File existing = new File(downloadPath + getLocalFileName(fileInfo));
             if (existing.exists() && existing.length() > 0) {
                 return;
             }
@@ -199,7 +228,7 @@ public class DownloaderService implements AutoCloseable {
 
         ChunkFileInfo fileInfo = loadedParts.get(partNumber);
 
-        File alreadyDownloaded = new File(path + fileInfo.getName());
+        File alreadyDownloaded = new File(path + getLocalFileName(fileInfo));
         if (alreadyDownloaded.exists()) {
             if (alreadyDownloaded.length() == 0) {
                 // file is empty probably because previous downloading was force stopped
@@ -240,7 +269,7 @@ public class DownloaderService implements AutoCloseable {
         // Trigger prefetch for the next parts
         triggerNextPrefetch(partNumber);
 
-        return downloadAttachment(attachment, path, fileInfo.getName());
+        return downloadAttachment(attachment, path, getLocalFileName(fileInfo));
     }
 
     /**

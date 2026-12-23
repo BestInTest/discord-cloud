@@ -6,14 +6,17 @@ import bo.wii.discordcloud.thumbnail.api.ThumbnailResolution;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Iterator;
 import java.util.Set;
 
 public class ImageThumbnailGenerator implements ThumbnailGenerator {
@@ -24,6 +27,9 @@ public class ImageThumbnailGenerator implements ThumbnailGenerator {
 
     private static final ThumbnailResolution DEFAULT_RESOLUTION = ThumbnailResolution.HD_720P;
     private static final int DEFAULT_QUALITY = 75;
+
+    // Decoded image takes about 3-4 bytes per pixel, regardless of the file size
+    private static final long MAX_PIXELS = 250_000_000L;
 
     @Override
     public void generate(File imageFile, OutputStream outputStream) throws ThumbnailGenerationException {
@@ -47,10 +53,7 @@ public class ImageThumbnailGenerator implements ThumbnailGenerator {
 
         try {
             // Load the image
-            BufferedImage originalImage = ImageIO.read(imageFile);
-            if (originalImage == null) {
-                throw new ThumbnailGenerationException("Cannot load image: " + imageFile.getName(), null);
-            }
+            BufferedImage originalImage = readImage(imageFile);
 
             // Calculate thumbnail dimensions while preserving aspect ratio
             int originalWidth = originalImage.getWidth();
@@ -99,6 +102,34 @@ public class ImageThumbnailGenerator implements ThumbnailGenerator {
 
         } catch (IOException e) {
             throw new ThumbnailGenerationException("I/O error while generating image thumbnail", e);
+        }
+    }
+
+    /**
+     * Reads the image, but checks its dimensions first. Small file can declare
+     * huge dimensions, and cause OOM error.
+     */
+    private static BufferedImage readImage(File imageFile) throws IOException, ThumbnailGenerationException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(imageFile)) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                throw new ThumbnailGenerationException("Cannot load image: " + imageFile.getName(), null);
+            }
+
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+
+                if ((long) width * height > MAX_PIXELS) {
+                    throw new ThumbnailGenerationException("Image is too large: " + width + "x" + height, null);
+                }
+
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
         }
     }
 

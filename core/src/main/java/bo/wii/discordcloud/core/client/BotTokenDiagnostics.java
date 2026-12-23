@@ -1,5 +1,6 @@
 package bo.wii.discordcloud.core.client;
 
+import bo.wii.discordcloud.core.utils.ApiUtil;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import okhttp3.OkHttpClient;
@@ -64,6 +65,11 @@ public class BotTokenDiagnostics {
      * Test if bot can access a channel
      */
     public boolean testChannelAccess(String channelId) {
+        if (!ApiUtil.isValidId(channelId)) {
+            System.out.println("[X]  Invalid channel ID");
+            return false;
+        }
+
         String url = "https://discord.com/api/v9/channels/" + channelId;
 
         Request request = new Request.Builder()
@@ -113,6 +119,11 @@ public class BotTokenDiagnostics {
      * Test if bot can read messages in a channel
      */
     public boolean testMessageAccess(String channelId, String messageId) {
+        if (!ApiUtil.isValidId(channelId) || !ApiUtil.isValidId(messageId)) {
+            System.out.println("[X]  Invalid channel or message ID");
+            return false;
+        }
+
         String url = "https://discord.com/api/v9/channels/" + channelId + "/messages/" + messageId;
 
         Request request = new Request.Builder()

@@ -46,6 +46,13 @@ public class DeleteTask {
     public boolean execute() {
         UploadType uploadType = structure.getUploadType() != null ? structure.getUploadType() : UploadType.WEBHOOK;
 
+        // Check all IDs before sending any request
+        String invalidIdError = findInvalidId(uploadType);
+        if (invalidIdError != null) {
+            callback.onError(invalidIdError);
+            return false;
+        }
+
         // Validate webhook channel before starting deletion
         if (uploadType == UploadType.WEBHOOK) {
             //TODO: sprawdzić czy nie występuje problem z użyciem bota który nie ma dostępu do kanału
@@ -113,6 +120,24 @@ public class DeleteTask {
 
         callback.onComplete(deleted, total);
         return failed == 0;
+    }
+
+    /**
+     * Checks IDs used to build request URLs.
+     * @return error message, or null if all IDs are valid
+     */
+    private String findInvalidId(UploadType uploadType) {
+        if (uploadType == UploadType.BOT && !ApiUtil.isValidId(structure.getEffectiveChannelId())) {
+            return "Channel ID in structure file is missing or invalid";
+        }
+        for (ChunkFileInfo part : structure.getParts()) {
+            String messageId = part.getMessageId();
+            // Parts that failed to upload have no message ID and are skipped later
+            if (messageId != null && !messageId.isEmpty() && !ApiUtil.isValidId(messageId)) {
+                return "Invalid message ID in structure file (part: " + part.getName() + ")";
+            }
+        }
+        return null;
     }
 
     private boolean deletePart(OkHttpClient client, UploadType uploadType, String messageId) {

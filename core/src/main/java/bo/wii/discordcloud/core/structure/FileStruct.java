@@ -2,6 +2,7 @@ package bo.wii.discordcloud.core.structure;
 
 import bo.wii.discordcloud.core.Logger;
 import bo.wii.discordcloud.core.structure.enums.UploadType;
+import bo.wii.discordcloud.core.utils.FileHelper;
 
 import java.io.File;
 import java.util.LinkedHashSet;
@@ -138,6 +139,25 @@ public class FileStruct {
      */
     public boolean isValid() {
         return (fileVersion > 0) && (fileSize > 0) && (singlePartSize > 0) && (originalFileName != null) && (sha256Hash != null) && (parts != null) && (!parts.isEmpty());
+    }
+
+    /**
+     * Checks that the original file name and all part names are plain file names.
+     * They are used to build paths on disk, so a crafted structure file could
+     * otherwise read or overwrite files outside the application directories.
+     */
+    public boolean hasSafeFileNames() {
+        if (!FileHelper.isSafeFileName(originalFileName)) {
+            return false;
+        }
+        if (parts != null) {
+            for (ChunkFileInfo part : parts) {
+                if (part == null || !FileHelper.isSafeFileName(part.getName())) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
