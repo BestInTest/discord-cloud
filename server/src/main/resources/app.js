@@ -128,7 +128,7 @@ const Api = {
         return res.json(); // { hasWebhook, hasBot }
     },
 
-    startUpload(file, path, uploadType, chunkSizeMb, onProgress) {
+    startUpload(file, path, uploadType, chunkSizeMb, onProgress, abortSignal) {
         return new Promise((resolve, reject) => {
             const form = new FormData();
             form.append('file', file, file.name);
@@ -163,6 +163,8 @@ const Api = {
             });
             xhr.addEventListener('error', () => reject(new Error('Network error')));
             xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
+
+            abortSignal.addEventListener('abort', () => xhr.abort());
 
             xhr.open('POST', '/api/upload');
             xhr.send(form);
@@ -258,6 +260,7 @@ const ui = {
     progressBarFill: $('progress-bar-fill'),
     progressText: $('progress-text'),
     uploadLog: $('upload-log'),
+    progressCancelBtn: $('progress-cancel-btn'),
     progressCloseBtn: $('progress-close-btn'),
 };
 
@@ -588,6 +591,7 @@ folderModal.confirmBtn.addEventListener('click', async () => {
 let uploadMethods = { hasWebhook: false, hasBot: false };
 let uploadPollTimer = null;
 let lastLogCount = 0;
+let uploadAbort = null; // AbortController of the file being sent to the server
 let uploadActive = false; // file is being sent to the server, queued or sent to Discord
 
 // ID of the upload started in this tab, kept after page refresh
@@ -682,6 +686,7 @@ function showServerUploadPhase(fileName) {
     ui.progressBarFill.classList.remove('progress-done', 'progress-error');
     ui.progressText.textContent = 'Preparing...';
     ui.uploadLog.innerHTML = '';
+    ui.progressCancelBtn.classList.remove('hidden');
     ui.progressCloseBtn.disabled = true;
     lastLogCount = 0;
 }
@@ -695,6 +700,7 @@ function switchToDiscordUploadPhase(fileName) {
     ui.progressBarFill.classList.remove('progress-done', 'progress-error');
     ui.progressText.textContent = 'Starting...';
     ui.uploadLog.innerHTML = '';
+    ui.progressCancelBtn.classList.add('hidden');
     ui.progressCloseBtn.disabled = true;
     lastLogCount = 0;
 }
@@ -808,6 +814,9 @@ ui.confirmCancelBtn.addEventListener('click', () => {
     ui.fileInput.value = '';
 });
 
+// Cancel sending the file to the server
+ui.progressCancelBtn.addEventListener('click', () => uploadAbort.abort());
+
 ui.progressCloseBtn.addEventListener('click', async () => {
     hideUploadModal();
     navigate(currentPath); // refresh file list
@@ -834,6 +843,7 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
     }
 
     uploadActive = true;
+    uploadAbort = new AbortController();
     showServerUploadPhase(file.name);
 
     // upload speed
@@ -842,6 +852,9 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
     let prevTime = performance.now();
 
     const onProgress = (loaded, total) => {
+        if (loaded >= total) {
+            ui.progressCancelBtn.classList.add('hidden'); // the server has the whole file, too late to cancel
+        }
         const now = performance.now();
         const dt = (now - prevTime) / 1000;
         if (dt > 0.05) {
@@ -859,12 +872,17 @@ ui.confirmUploadBtn.addEventListener('click', async () => {
     };
 
     try {
-        const upload = await Api.startUpload(file, currentPath, method, chunkSizeMb, onProgress);
+        const upload = await Api.startUpload(file, currentPath, method, chunkSizeMb, onProgress, uploadAbort.signal);
         setUploadId(upload.id);
         switchToDiscordUploadPhase(file.name);
         startPoll();
     } catch (err) {
         uploadActive = false;
+        if (uploadAbort.signal.aborted) {
+            hideUploadModal();
+            return;
+        }
+        ui.progressCancelBtn.classList.add('hidden');
         ui.progressTitle.textContent = 'Error';
         ui.progressText.textContent = err.message;
         ui.progressBarFill.classList.add('progress-error');
